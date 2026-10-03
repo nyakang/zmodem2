@@ -72,6 +72,7 @@ pub struct Sender<C = SoftwareCrc> {
     pending_finish: bool,
     last_file_skipped: bool,
     streaming_window: usize,
+    escape_control: bool,
 }
 
 impl Sender {
@@ -110,6 +111,7 @@ impl<C: Crc> Sender<C> {
             pending_finish: false,
             last_file_skipped: false,
             streaming_window: SUBPACKET_PER_ACK,
+            escape_control: false,
         };
         sender.queue_header(ZRQINIT_HEADER)?;
         Ok(sender)
@@ -204,9 +206,16 @@ impl<C: Crc> Sender<C> {
         self.outgoing.queue(|out| {
             if request.needs_header {
                 Header::new(encoding, Frame::ZDATA, request.offset.get().to_le_bytes())
-                    .write(out, &mut self.crc)?;
+                    .write_with_escape_control(out, &mut self.crc, self.escape_control)?;
             }
-            write_subpacket(out, &mut self.crc, encoding, kind, data)
+            write_subpacket(
+                out,
+                &mut self.crc,
+                encoding,
+                kind,
+                data,
+                self.escape_control,
+            )
         })?;
         self.state = if last {
             SenderPhase::WaitFileAck(next)
@@ -312,12 +321,20 @@ impl<C: Crc> Sender<C> {
     }
 
     fn queue_header(&mut self, header: Header) -> Result<(), Error> {
-        self.outgoing.header(header, &mut self.crc)
+        self.outgoing
+            .queue(|out| header.write_with_escape_control(out, &mut self.crc, self.escape_control))
     }
 
     fn queue_zfile(&mut self) -> Result<(), Error> {
-        self.outgoing
-            .queue(|out| write_zfile(out, &mut self.crc, self.caps.encoding, &self.metadata))
+        self.outgoing.queue(|out| {
+            write_zfile(
+                out,
+                &mut self.crc,
+                self.caps.encoding,
+                &self.metadata,
+                self.escape_control,
+            )
+        })
     }
 
     fn handle_header(&mut self, header: Header) -> Result<(), Error> {
@@ -364,6 +381,7 @@ impl<C: Crc> Sender<C> {
             self.state,
             SenderPhase::WaitReceiverInit | SenderPhase::ReadyForFile | SenderPhase::WaitFileDone
         ) {
+            self.escape_control |= header.receiver_caps().1.contains(Zrinit::ESCCTL);
             self.caps = ReceiverCaps::from_header(header);
         }
         match self.state {
