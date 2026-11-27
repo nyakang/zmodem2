@@ -96,3 +96,18 @@ WSL Ubuntu, Rust 1.99.0 and system lrzsz 0.12.21: cargo test --locked passed
 40 unit tests and all six real rz/sz integration tests, including send/receive
 batches, cancellation in both directions and file time/mode metadata in both
 directions. The Linux Rust toolchain and build target were isolated under /tmp.
+
+## CRC throughput (2026-11-27)
+
+Replace the eight bit iterations per payload byte with compile-time lookup
+tables for CRC-16-XMODEM and CRC-32-ISO-HDLC. This removes repeated polynomial
+arithmetic from both sending and receiving without changing wire checksums,
+initial states, final XORs, const evaluation, or heapless/no_std support. The
+tables occupy 1536 bytes and introduce no dependency or unsafe code.
+
+Validation on Linux: `cargo test --locked` passed 43 unit tests and all six
+installed lrzsz interoperability tests (binary batches, cancellation and
+time/mode metadata in both directions). Added standard check values,
+byte-update comparisons against the original bitwise algorithms across CRC
+states, and fragmented binary payload checks. `cargo clippy --all-targets`,
+`cargo check --no-default-features`, and `cargo fmt --all -- --check` passed.
