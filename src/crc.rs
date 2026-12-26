@@ -103,7 +103,43 @@ impl Checksum {
     }
 }
 
-const fn crc16_update(mut crc: u16, byte: u8) -> u16 {
+const CRC16_TABLE: [u16; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0u8;
+    loop {
+        table[byte as usize] = crc16_bitwise(0, byte);
+        if byte == u8::MAX {
+            break;
+        }
+        byte += 1;
+    }
+    table
+};
+
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0u8;
+    loop {
+        table[byte as usize] = crc32_bitwise(0, byte);
+        if byte == u8::MAX {
+            break;
+        }
+        byte += 1;
+    }
+    table
+};
+
+/// Performs a single byte update for CRC-16-XMODEM.
+const fn crc16_update(crc: u16, byte: u8) -> u16 {
+    (crc << 8) ^ CRC16_TABLE[((crc >> 8) ^ byte as u16) as usize]
+}
+
+/// Performs a single byte update for CRC-32-ISO-HDLC.
+const fn crc32_update(crc: u32, byte: u8) -> u32 {
+    (crc >> 8) ^ CRC32_TABLE[((crc ^ byte as u32) & 0xff) as usize]
+}
+
+const fn crc16_bitwise(mut crc: u16, byte: u8) -> u16 {
     crc ^= (byte as u16) << 8;
     let mut i = 0;
     while i < 8 {
@@ -117,7 +153,7 @@ const fn crc16_update(mut crc: u16, byte: u8) -> u16 {
     crc
 }
 
-const fn crc32_update(mut crc: u32, byte: u8) -> u32 {
+const fn crc32_bitwise(mut crc: u32, byte: u8) -> u32 {
     crc ^= byte as u32;
     let mut i = 0;
     while i < 8 {
@@ -129,4 +165,52 @@ const fn crc32_update(mut crc: u32, byte: u8) -> u32 {
         i += 1;
     }
     crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Crc, SoftwareCrc, crc16_bitwise, crc16_update, crc32_bitwise, crc32_update};
+    #[test]
+    fn standard_check_values() {
+        assert_eq!(SoftwareCrc.crc16(b"123456789", None), 0x31c3);
+        assert_eq!(SoftwareCrc.crc32(b"123456789", None), 0xcbf4_3926);
+    }
+    #[test]
+    fn every_byte_matches_bitwise_updates_across_crc_states() {
+        for byte in 0..=u8::MAX {
+            for state in [0, 1, 0x1021, 0x8000, 0x5555, 0xaaaa, u16::MAX] {
+                assert_eq!(crc16_update(state, byte), crc16_bitwise(state, byte));
+            }
+            for state in [
+                0,
+                1,
+                0xedb8_8320,
+                0x8000_0000,
+                0x5555_5555,
+                0xaaaa_aaaa,
+                u32::MAX,
+            ] {
+                assert_eq!(crc32_update(state, byte), crc32_bitwise(state, byte));
+            }
+        }
+    }
+
+    #[test]
+    fn fragmented_binary_payload_matches_bitwise_checksums() {
+        let mut data = [0u8; 4099];
+        let mut seed = 0x1234_5678u32;
+        for byte in &mut data {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *byte = seed.to_le_bytes()[0];
+        }
+        let expected16 = data.iter().fold(0, |crc, &byte| crc16_bitwise(crc, byte));
+        let expected32 = !data
+            .iter()
+            .fold(u32::MAX, |crc, &byte| crc32_bitwise(crc, byte));
+        let (last, first) = data.split_last().unwrap();
+        assert_eq!(SoftwareCrc.crc16(first, Some(*last)), expected16);
+        assert_eq!(SoftwareCrc.crc32(first, Some(*last)), expected32);
+    }
 }
