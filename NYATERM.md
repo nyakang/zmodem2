@@ -96,3 +96,12 @@ WSL Ubuntu, Rust 1.99.0 and system lrzsz 0.12.21: cargo test --locked passed
 40 unit tests and all six real rz/sz integration tests, including send/receive
 batches, cancellation in both directions and file time/mode metadata in both
 directions. The Linux Rust toolchain and build target were isolated under /tmp.
+
+## 2026-12-26 upstream synchronization
+
+Branch nyaterm follows upstream be3b6a930bd59be622c476b3448b477c8af2a2fc.
+Previous head 54ab0fb6451b0afca0af216267dce3c3ccf0ff97 is retained at backup/nyaterm-sync-20261226-54ab0fb6451b.
+
+Port ESCCTL negotiation to the 0.8.0 frame writer and retain compile-time tables for SoftwareCrc. Keep the quiet lrzsz probe.
+
+Validation on Linux x86_64 with Rust 1.100.1. Workspace tests including six interoperability cases with rz and sz, no-default-features check, package Clippy and workspace formatting passed.
