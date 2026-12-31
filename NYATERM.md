@@ -105,3 +105,18 @@ Previous head 54ab0fb6451b0afca0af216267dce3c3ccf0ff97 is retained at backup/nya
 Port ESCCTL negotiation to the 0.8.0 frame writer and retain compile-time tables for SoftwareCrc. Keep the quiet lrzsz probe.
 
 Validation on Linux x86_64 with Rust 1.100.1. Workspace tests including six interoperability cases with rz and sz, no-default-features check, package Clippy and workspace formatting passed.
+
+## Optional ZFIN handoff for terminal sessions
+
+For nyakang/nyaterm#1706, add `Receiver::set_finish_on_zfin(true)` on top of
+67c9975. Some lrzsz PTYs discard the final OO on exit. Waiting for it inside
+the receiver can consume the next shell prompt indefinitely. In this mode a
+valid closing ZFIN queues a reply, and only after it is drained does the
+receiver report completion. The caller owns the bounded wait for OO and
+replays unmatched bytes. The default still requires OO.
+
+Linux validation with Rust 1.100.1 passed workspace tests including six
+real rz/sz cases, the final 45 receiver and codec unit tests, the
+no-default-features check, package Clippy for all targets and workspace
+formatting. Tests cover partial reply writes, default OO handling, prompt
+preservation and a premature ZFIN during an active file.

@@ -1097,3 +1097,39 @@ fn escctl_negotiation_escapes_binary_headers_metadata_data_and_crc() {
         assert!(data.windows(2).any(|pair| pair == [ZDLE, byte ^ 0x40]));
     }
 }
+
+#[test]
+fn receiver_delegates_trailer_only_when_requested() {
+    let fin = write_header(crate::header::ZFIN_HEADER);
+    for delegate in [false, true] {
+        let mut receiver = Receiver::new().unwrap();
+        drain_wire_receiver(&mut receiver);
+        if delegate {
+            receiver.set_finish_on_zfin(true);
+        }
+        let input = [fin.as_slice(), b"$ "].concat();
+        let used = receiver.submit_wire(&input).unwrap();
+        assert_eq!(&input[used..], b"\r\n$ ");
+        assert_eq!(receiver.poll(), Action::WriteWire(&fin));
+        receiver.wire_written(1);
+        assert_eq!(receiver.poll(), Action::WriteWire(&fin[1..]));
+        receiver.wire_written(fin.len() - 1);
+        if !delegate {
+            assert_eq!(receiver.poll(), Action::Idle);
+            assert_eq!(receiver.submit_wire(b"OO$ ").unwrap(), 2);
+        }
+        assert_eq!(receiver.poll(), Action::Event(Event::SessionCompleted));
+        assert_eq!(receiver.submit_wire(b"$ ").unwrap(), 0);
+        assert_eq!(receiver.poll(), Action::Idle);
+    }
+}
+
+#[test]
+fn delegated_finish_rejects_zfin_before_file_end() {
+    let mut receiver = Receiver::new().unwrap();
+    receiver.set_finish_on_zfin(true);
+    feed_receiver_zfile(&mut receiver);
+    let fin = write_header(crate::header::ZFIN_HEADER);
+    assert_eq!(receiver.submit_wire(&fin).unwrap(), fin.len());
+    assert_eq!(receiver.poll(), Action::Idle);
+}

@@ -36,6 +36,7 @@ pub struct Receiver<C = SoftwareCrc> {
     buffer_len: u16,
     overlapped_io: bool,
     manual_accept: bool,
+    finish_on_zfin: bool,
     zrpos_retries: u8,
 }
 
@@ -111,10 +112,19 @@ impl<C: Crc> Receiver<C> {
             buffer_len,
             overlapped_io,
             manual_accept: false,
+            finish_on_zfin: false,
             zrpos_retries: 0,
         };
         receiver.queue_zrinit()?;
         Ok(receiver)
+    }
+
+    /// Delegate the final `OO` to a caller sharing the wire with a shell.
+    /// When enabled, after a valid closing `ZFIN` the receiver writes its
+    /// reply and reports [`Event::SessionCompleted`] without consuming the
+    /// trailer. By default the receiver waits for `OO` itself.
+    pub fn set_finish_on_zfin(&mut self, enabled: bool) {
+        self.finish_on_zfin = enabled;
     }
 
     /// If `manual` is set, the receiver stops after each
@@ -279,7 +289,11 @@ impl<C: Crc> Receiver<C> {
     /// Returns the next [`Action`].
     pub fn poll(&mut self) -> Action<'_> {
         let pending = self.outgoing.pending();
-        if self.pending_event == Some(ReceiverEvent::Aborted) && !pending.is_empty() {
+        if matches!(
+            self.pending_event,
+            Some(ReceiverEvent::Aborted | ReceiverEvent::SessionComplete)
+        ) && !pending.is_empty()
+        {
             return Action::WriteWire(pending);
         }
         if let Some(event) = self.pending_event.take() {
@@ -379,7 +393,12 @@ impl<C: Crc> Receiver<C> {
                 ) =>
             {
                 self.queue_header(ZFIN_HEADER)?;
-                self.state = ReceiverPhase::WaitOverAndOut { first_o: false };
+                if self.finish_on_zfin {
+                    self.state = ReceiverPhase::SessionEnd;
+                    self.pending_event = Some(ReceiverEvent::SessionComplete);
+                } else {
+                    self.state = ReceiverPhase::WaitOverAndOut { first_o: false };
+                }
             }
             _ => {}
         }
